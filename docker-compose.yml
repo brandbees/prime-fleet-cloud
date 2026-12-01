@@ -48,6 +48,22 @@ services:
       SEED_ADMIN_PASSWORD: ${SEED_ADMIN_PASSWORD:-admin12345}
       WA_GRACE_DAYS: ${WA_GRACE_DAYS:-3}
       CRON_SECRET: ${CRON_SECRET:-}
+      # Hosted WA provider: mock | shared | webdock
+      WA_PROVIDER: ${WA_PROVIDER:-mock}
+      WA_VPS_HOST: ${WA_VPS_HOST:-}
+      WA_VPS_USER: ${WA_VPS_USER:-admin}
+      WA_OPENWA_PUBLIC_URL: ${WA_OPENWA_PUBLIC_URL:-}
+      # Webdock dedicated (token only — no SSH). Set in repo-root .env
+      WEBDOCK_API_TOKEN: ${WEBDOCK_API_TOKEN:-}
+      WEBDOCK_LOCATION_ID: ${WEBDOCK_LOCATION_ID:-fi}
+      WEBDOCK_USER_SCRIPT_ID: ${WEBDOCK_USER_SCRIPT_ID:-}
+      WEBDOCK_PROFILE_SLUG: ${WEBDOCK_PROFILE_SLUG:-}
+      WEBDOCK_IMAGE_SLUG: ${WEBDOCK_IMAGE_SLUG:-}
+      WEBDOCK_CPU_THREADS: ${WEBDOCK_CPU_THREADS:-1}
+      WEBDOCK_RAM_GB: ${WEBDOCK_RAM_GB:-2}
+      WEBDOCK_DISK_GB: ${WEBDOCK_DISK_GB:-15}
+      WEBDOCK_NETWORK_GBIT: ${WEBDOCK_NETWORK_GBIT:-1}
+      WEBDOCK_PLATFORM: ${WEBDOCK_PLATFORM:-epyc_vps}
     depends_on:
       db:
         condition: service_healthy
