@@ -32,8 +32,9 @@ services:
   panel:
     profiles: ["full"]
     build:
-      context: ./app
-      dockerfile: Dockerfile
+      # Repo root so scripts/vps/webdock-user-openwa.sh is baked into the image
+      context: .
+      dockerfile: app/Dockerfile
     restart: unless-stopped
     ports:
       - "3040:3000"

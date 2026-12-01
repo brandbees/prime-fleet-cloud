@@ -39,6 +39,8 @@ WEBDOCK_LOCATION_ID=fi
 
 If you prefer not to grant Account: create the script once in Webdock UI (upload `scripts/vps/webdock-user-openwa.sh`) and set `WEBDOCK_USER_SCRIPT_ID`.
 
+The panel Docker image **must** include `scripts/vps/webdock-user-openwa.sh` (compose builds from repo root). If provision says the script file is missing, rebuild the panel image after `git pull`.
+
 ## Security notes
 
 - Result file is `chmod 600` on the VPS; only pullable with your API token.

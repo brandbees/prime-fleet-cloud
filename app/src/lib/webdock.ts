@@ -435,9 +435,11 @@ export async function updateAccountScript(
 function resolveUserScriptPath() {
   const fromEnv = env("WEBDOCK_USER_SCRIPT_PATH", "").trim();
   if (fromEnv && fs.existsSync(fromEnv)) return fromEnv;
+  // Docker runner: /app/scripts/vps/… ; local: repo scripts/ or app/../scripts/
   const candidates = [
-    path.resolve(process.cwd(), "..", "scripts", "vps", OPENWA_USER_SCRIPT_FILENAME),
     path.resolve(process.cwd(), "scripts", "vps", OPENWA_USER_SCRIPT_FILENAME),
+    path.resolve(process.cwd(), "..", "scripts", "vps", OPENWA_USER_SCRIPT_FILENAME),
+    path.resolve(__dirname, "..", "..", "..", "scripts", "vps", OPENWA_USER_SCRIPT_FILENAME),
     path.resolve(
       process.cwd(),
       "..",
