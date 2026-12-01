@@ -128,8 +128,13 @@ export async function startProvision(licenseId: string, note = "provision starte
     return completeSharedProvision(licenseId, note);
   }
   if (provider === "webdock") {
-    // Create (or reuse slug) quickly; long wait/bootstrap happens on status ticks.
-    return beginWebdockCreate(licenseId, note);
+    // Create once; if slug already real, advance (poll IP / OpenWA) instead of POST /servers again.
+    const afterCreate = await beginWebdockCreate(licenseId, note);
+    if (isRealWebdockSlug(afterCreate.providerId, afterCreate.ip)) {
+      const advanced = await advanceWebdockProvision(licenseId, note);
+      return advanced || afterCreate;
+    }
+    return afterCreate;
   }
 
   return row;
@@ -208,6 +213,58 @@ function isRealWebdockSlug(providerId: string, ip: string) {
 
 type WaInstanceRow = NonNullable<Awaited<ReturnType<typeof getInstanceForLicense>>>;
 
+/** Persist a real Webdock slug and keep status on provisioning (not Error). */
+async function bindWebdockSlug(
+  licenseId: string,
+  slug: string,
+  note: string,
+  softWaitMsg = ""
+): Promise<WaInstanceRow> {
+  const updated = await prisma.waInstance.update({
+    where: { licenseId },
+    data: {
+      provider: "webdock",
+      providerId: slug,
+      status: "provisioning",
+      lastError: softWaitMsg.slice(0, 500),
+      poweredOffAt: null,
+    },
+  });
+  await prisma.license.update({
+    where: { id: licenseId },
+    data: {
+      serverStatus: "provisioning",
+      notes: note.slice(0, 500),
+    },
+  });
+  return updated;
+}
+
+/** If Webdock already has this license slug, adopt it instead of POST /servers again. */
+async function adoptWebdockSlugIfExists(licenseId: string, slug: string, note: string) {
+  const webdock = await import("./webdock");
+  try {
+    const server = await webdock.getServer(slug);
+    const real = String(server.slug || slug).trim();
+    if (!real) return null;
+    return bindWebdockSlug(
+      licenseId,
+      real,
+      `${note} → adopted existing webdock ${real}`,
+      /profile_change|provisioning|installing/i.test(String(server.status || ""))
+        ? "Waiting for Webdock server to finish setup…"
+        : ""
+    );
+  } catch {
+    return null;
+  }
+}
+
+function slugFromWebdockError(msg: string) {
+  const m = String(msg || "").match(/server ['"]([a-z0-9-]{3,32})['"]/i);
+  return m?.[1]?.trim() || "";
+}
+
 /** Create Webdock server once; store real slug. Does not wait for IPv4. */
 async function beginWebdockCreate(licenseId: string, note: string): Promise<WaInstanceRow> {
   try {
@@ -229,6 +286,11 @@ async function beginWebdockCreate(licenseId: string, note: string): Promise<WaIn
 
     const webdock = await import("./webdock");
     const suggested = webdock.suggestSlug(licenseId);
+
+    // Earlier create may have succeeded on Webdock while DB still has placeholder.
+    const adopted = await adoptWebdockSlugIfExists(licenseId, suggested, note);
+    if (adopted) return adopted;
+
     const name = `PrimeFleet ${licenseId.slice(0, 8)}`;
     const { server, callbackId } = await webdock.createServer({
       name,
@@ -236,31 +298,44 @@ async function beginWebdockCreate(licenseId: string, note: string): Promise<WaIn
     });
     const slug = server.slug;
 
-    const updated = await prisma.waInstance.update({
-      where: { licenseId },
-      data: {
-        provider: "webdock",
-        providerId: slug,
-        status: "provisioning",
-        lastError: "",
-        poweredOffAt: null,
-      },
-    });
-
-    await prisma.license.update({
-      where: { id: licenseId },
-      data: {
-        serverStatus: "provisioning",
-        notes: `${note} → webdock create ${slug}${callbackId ? ` cb=${callbackId}` : ""}`.slice(
-          0,
-          500
-        ),
-      },
-    });
-
-    return updated;
+    return bindWebdockSlug(
+      licenseId,
+      slug,
+      `${note} → webdock create ${slug}${callbackId ? ` cb=${callbackId}` : ""}`
+    );
   } catch (e) {
     const msg = e instanceof Error ? e.message : "Webdock create failed";
+    const hinted = slugFromWebdockError(msg);
+    if (hinted) {
+      const recovered = await adoptWebdockSlugIfExists(
+        licenseId,
+        hinted,
+        `${note} → recover after create error`
+      );
+      if (recovered) {
+        if (/profile_change|temporarily disabled/i.test(msg)) {
+          return bindWebdockSlug(
+            licenseId,
+            hinted,
+            `${note} → webdock ${hinted} profile_change — waiting`,
+            "Waiting for Webdock profile change to finish… Retry in a minute."
+          );
+        }
+        return recovered;
+      }
+    }
+    if (/profile_change|temporarily disabled/i.test(msg)) {
+      // Soft wait — do not hard-Error; Retry / status ticks continue.
+      const webdock = await import("./webdock");
+      const suggested = hinted || webdock.suggestSlug(licenseId);
+      const row = await bindWebdockSlug(
+        licenseId,
+        suggested,
+        `${note} → webdock profile_change — waiting`,
+        "Waiting for Webdock profile change to finish… Retry in a minute."
+      );
+      return row;
+    }
     await markInstanceError(licenseId, msg);
     throw e;
   }
@@ -291,7 +366,23 @@ async function advanceWebdockProvision(
 
     const slug = inst.providerId.trim();
     const webdock = await import("./webdock");
-    let server = await webdock.getServer(slug);
+    let server: Awaited<ReturnType<typeof webdock.getServer>>;
+    try {
+      server = await webdock.getServer(slug);
+    } catch (eGet) {
+      const gmsg = eGet instanceof Error ? eGet.message : String(eGet);
+      if (/profile_change|temporarily disabled/i.test(gmsg)) {
+        await prisma.waInstance.update({
+          where: { licenseId },
+          data: {
+            status: "provisioning",
+            lastError: "Waiting for Webdock profile change to finish…",
+          },
+        });
+        return prisma.waInstance.findUnique({ where: { licenseId } });
+      }
+      throw eGet;
+    }
     let st = String(server.status || "").toLowerCase();
     let ip = String(server.ipv4 || "").trim();
 
