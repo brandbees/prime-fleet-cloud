@@ -335,7 +335,7 @@ async function advanceWebdockProvision(
     await syncLicenseMirror(licenseId, "provisioning", ip);
 
     // User-script may still be installing Docker/OpenWA — soft-poll result file.
-    let result = await webdock.tryReadOpenWaResult(slug);
+    const result = await webdock.tryReadOpenWaResult(slug);
     if (!result || result.status === "starting" || (result.status !== "ok" && !result.apiKey)) {
       if (result?.status === "error") {
         throw new Error(result.error || "OpenWA user-script reported error");
