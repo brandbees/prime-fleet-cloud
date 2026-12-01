@@ -21,7 +21,7 @@ Pay (Monthly/Yearly)
 ```env
 WA_PROVIDER=webdock
 WEBDOCK_API_TOKEN=...          # never commit / never paste in chat
-WEBDOCK_LOCATION_ID=fi
+WEBDOCK_LOCATION_ID=dk
 # Optional:
 # WEBDOCK_USER_SCRIPT_ID=123   # pin if Account permission not granted
 # WEBDOCK_PROFILE_SLUG=

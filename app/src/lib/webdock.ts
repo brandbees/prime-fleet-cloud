@@ -85,7 +85,7 @@ export function webdockConfigured() {
 export function webdockEnvSummary() {
   return {
     configured: webdockConfigured(),
-    locationId: env("WEBDOCK_LOCATION_ID", "fi"),
+    locationId: env("WEBDOCK_LOCATION_ID", "dk"),
     profileSlug: env("WEBDOCK_PROFILE_SLUG", "") || null,
     imageSlug: env("WEBDOCK_IMAGE_SLUG", "") || null,
     userScriptId: env("WEBDOCK_USER_SCRIPT_ID", "") || null,
@@ -305,7 +305,7 @@ export type CreateServerInput = {
 };
 
 export async function createServer(input: CreateServerInput) {
-  const locationId = (input.locationId || env("WEBDOCK_LOCATION_ID", "fi")).trim();
+  const locationId = (input.locationId || env("WEBDOCK_LOCATION_ID", "dk")).trim();
   const profileSlug = (input.profileSlug || (await resolveProfileSlug())).trim();
   const imageSlug = (input.imageSlug || (await resolveImageSlug())).trim();
   const name = String(input.name || "").trim();
