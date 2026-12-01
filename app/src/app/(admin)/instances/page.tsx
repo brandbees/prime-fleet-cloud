@@ -68,11 +68,11 @@ function friendlyActionError(raw: string) {
   const msg = String(raw || "").trim();
   if (!msg) return "Action failed";
   const lower = msg.toLowerCase();
-  if (lower.includes("webdock") || lower.includes("hold")) {
-    return "Dedicated VPS create is on hold (Webdock). This panel uses shared/demo providers until then.";
+  if (lower.includes("webdock_api_token") || lower.includes("webdock api token")) {
+    return "Set WEBDOCK_API_TOKEN in panel .env, then set WA_PROVIDER=webdock and retry.";
   }
   if (lower.includes("not implemented") || lower.includes("wa_provider") || lower.includes("not enabled")) {
-    return "Provider not enabled. Use WA_PROVIDER=mock or shared until Webdock access is ready.";
+    return "Provider not enabled. Use WA_PROVIDER=mock, shared, or webdock.";
   }
   if (lower.includes("entitlement") || lower.includes("monthly") || lower.includes("yearly") || lower.includes("trial")) {
     return "Hosted WhatsApp requires a paid Monthly or Yearly plan before provision.";

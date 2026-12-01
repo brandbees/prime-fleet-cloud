@@ -109,14 +109,14 @@ model StripeProcessed {
   createdAt DateTime @default(now())
 }
 
-/// Per-license hosted WhatsApp box (Sprint 3). Webdock HOLD → mock provider until unhold.
+/// Per-license hosted WhatsApp box (Sprint 3). Providers: mock | shared | webdock.
 model WaInstance {
   id            String    @id @default(cuid())
   licenseId     String    @unique
   license       License   @relation(fields: [licenseId], references: [id], onDelete: Cascade)
-  /// mock | webdock | digitalocean | aws
+  /// mock | shared | webdock | digitalocean | aws
   provider      String    @default("mock")
-  /// Provider-side id (mock-… or Webdock slug later).
+  /// Provider-side id (mock-… / shared-IP / Webdock server slug).
   providerId    String    @default("")
   /// none | provisioning | running | error | stopped
   status        String    @default("none")

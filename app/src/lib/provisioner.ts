@@ -3,9 +3,12 @@
  * Providers:
  *  - mock (default) — local demo IP + shared OPENWA_BASE_URL
  *  - shared — SSH bootstrap on WA_VPS_HOST, then bind OpenWA session to license
- * Webdock / dedicated VPS create remains HOLD (needs operator 2FA access).
+ *  - webdock — create dedicated custom VPS (1 vCPU / 2GB / 15GB) with Webdock
+ *    user-script (OpenWA); panel pulls API key via authenticated fetchFile (no SSH)
  *
  * N8.1: provision + OpenWA bind only for paid Monthly/Yearly (never trial / none).
+ * Idempotent: one WaInstance row per license; never create a second Webdock server
+ * when providerId (slug) already exists.
  */
 import { prisma } from "./prisma";
 import {
@@ -74,10 +77,16 @@ export async function startProvision(licenseId: string, note = "provision starte
   if (!wa.ok) throw new Error(wa.message);
 
   const provider = activeProvider();
-  if (provider !== "mock" && provider !== "shared") {
+  if (provider !== "mock" && provider !== "shared" && provider !== "webdock") {
     throw new Error(
-      `Provider "${provider}" is not enabled. Use WA_PROVIDER=mock or WA_PROVIDER=shared. Dedicated Webdock create is HOLD.`
+      `Provider "${provider}" is not enabled. Use WA_PROVIDER=mock, shared, or webdock.`
     );
+  }
+  if (provider === "webdock") {
+    const { webdockConfigured } = await import("./webdock");
+    if (!webdockConfigured()) {
+      throw new Error("WA_PROVIDER=webdock requires WEBDOCK_API_TOKEN in env");
+    }
   }
 
   const existing = await prisma.waInstance.findUnique({ where: { licenseId } });
@@ -117,6 +126,10 @@ export async function startProvision(licenseId: string, note = "provision starte
 
   if (provider === "shared") {
     return completeSharedProvision(licenseId, note);
+  }
+  if (provider === "webdock") {
+    // Create (or reuse slug) quickly; long wait/bootstrap happens on status ticks.
+    return beginWebdockCreate(licenseId, note);
   }
 
   return row;
@@ -185,8 +198,221 @@ async function completeSharedProvision(licenseId: string, note: string) {
   }
 }
 
+function isRealWebdockSlug(providerId: string, ip: string) {
+  const slug = String(providerId || "").trim();
+  if (!slug) return false;
+  // Placeholder from upsert before create: "webdock-<8 chars>"
+  if (/^webdock-[a-z0-9]{1,12}$/i.test(slug) && !ip) return false;
+  return true;
+}
+
+type WaInstanceRow = NonNullable<Awaited<ReturnType<typeof getInstanceForLicense>>>;
+
+/** Create Webdock server once; store real slug. Does not wait for IPv4. */
+async function beginWebdockCreate(licenseId: string, note: string): Promise<WaInstanceRow> {
+  try {
+    const license = await prisma.license.findUnique({ where: { id: licenseId } });
+    if (!license) throw new Error("License not found");
+    const wa = requirePaidHostedWa(license);
+    if (!wa.ok) {
+      await refuseUnpaidProvision(licenseId, wa.message);
+      throw new Error(wa.message);
+    }
+
+    const inst = await prisma.waInstance.findUnique({ where: { licenseId } });
+    if (!inst) throw new Error("No instance row for Webdock provision");
+
+    if (isRealWebdockSlug(inst.providerId, inst.ip)) {
+      // Idempotent — already have a dedicated box; leave advance to status ticks.
+      return inst;
+    }
+
+    const webdock = await import("./webdock");
+    const suggested = webdock.suggestSlug(licenseId);
+    const name = `PrimeFleet ${licenseId.slice(0, 8)}`;
+    const { server, callbackId } = await webdock.createServer({
+      name,
+      slug: suggested,
+    });
+    const slug = server.slug;
+
+    const updated = await prisma.waInstance.update({
+      where: { licenseId },
+      data: {
+        provider: "webdock",
+        providerId: slug,
+        status: "provisioning",
+        lastError: "",
+        poweredOffAt: null,
+      },
+    });
+
+    await prisma.license.update({
+      where: { id: licenseId },
+      data: {
+        serverStatus: "provisioning",
+        notes: `${note} → webdock create ${slug}${callbackId ? ` cb=${callbackId}` : ""}`.slice(
+          0,
+          500
+        ),
+      },
+    });
+
+    return updated;
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : "Webdock create failed";
+    await markInstanceError(licenseId, msg);
+    throw e;
+  }
+}
+
+/**
+ * Poll Webdock until running+IPv4, then read OpenWA result via pull-file + bind session.
+ * No SSH. Safe to call repeatedly from status ticks (short poll budget per call).
+ */
+async function advanceWebdockProvision(
+  licenseId: string,
+  note: string
+): Promise<WaInstanceRow | null> {
+  try {
+    const license = await prisma.license.findUnique({ where: { id: licenseId } });
+    if (!license) throw new Error("License not found");
+    const wa = requirePaidHostedWa(license);
+    if (!wa.ok) {
+      await refuseUnpaidProvision(licenseId, wa.message);
+      throw new Error(wa.message);
+    }
+
+    const inst = await prisma.waInstance.findUnique({ where: { licenseId } });
+    if (!inst) return null;
+    if (!isRealWebdockSlug(inst.providerId, inst.ip)) {
+      return beginWebdockCreate(licenseId, note);
+    }
+
+    const slug = inst.providerId.trim();
+    const webdock = await import("./webdock");
+    let server = await webdock.getServer(slug);
+    let st = String(server.status || "").toLowerCase();
+    let ip = String(server.ipv4 || "").trim();
+
+    if (st === "error") {
+      throw new Error(`Webdock server ${slug} is in error state`);
+    }
+    if (st === "stopped") {
+      await webdock.startServer(slug);
+      try {
+        server = await webdock.waitUntilRunning(slug, {
+          timeoutMs: 25_000,
+          intervalMs: 5_000,
+        });
+        st = String(server.status || "").toLowerCase();
+        ip = String(server.ipv4 || "").trim();
+      } catch {
+        return prisma.waInstance.findUnique({ where: { licenseId } });
+      }
+    }
+
+    if (!(st === "running" && ip)) {
+      try {
+        server = await webdock.waitUntilRunning(slug, {
+          timeoutMs: 25_000,
+          intervalMs: 5_000,
+        });
+        st = String(server.status || "").toLowerCase();
+        ip = String(server.ipv4 || "").trim();
+      } catch {
+        return prisma.waInstance.findUnique({ where: { licenseId } });
+      }
+      if (!(st === "running" && ip)) {
+        return prisma.waInstance.findUnique({ where: { licenseId } });
+      }
+    }
+
+    await prisma.waInstance.update({
+      where: { licenseId },
+      data: { ip, status: "provisioning", providerId: slug, provider: "webdock" },
+    });
+    await syncLicenseMirror(licenseId, "provisioning", ip);
+
+    // User-script may still be installing Docker/OpenWA — soft-poll result file.
+    let result = await webdock.tryReadOpenWaResult(slug);
+    if (!result || result.status === "starting" || (result.status !== "ok" && !result.apiKey)) {
+      if (result?.status === "error") {
+        throw new Error(result.error || "OpenWA user-script reported error");
+      }
+      // One recovery kick if the box has been up a while with no result file.
+      const ageMs = Date.now() - new Date(inst.updatedAt).getTime();
+      if (!result && ageMs > 8 * 60_000) {
+        try {
+          await webdock.reinstallOpenWaViaScript(slug);
+        } catch {
+          /* next tick retries pull-file */
+        }
+      }
+      return prisma.waInstance.findUnique({ where: { licenseId } });
+    }
+
+    if (result.status === "error") {
+      throw new Error(result.error || "OpenWA bootstrap failed on VPS");
+    }
+    if (!result.apiKey) {
+      return prisma.waInstance.findUnique({ where: { licenseId } });
+    }
+
+    const port = result.port || "2785";
+    const baseUrl = `http://${ip}:${port}`;
+    const probe = await webdock.probeOpenWaHttp(ip, port);
+    if (!probe.ok) {
+      // Key file ok but HTTP not ready yet — keep provisioning.
+      return prisma.waInstance.findUnique({ where: { licenseId } });
+    }
+
+    const { setSetting } = await import("./settings");
+    await setSetting("openwa_base_url", baseUrl);
+    await setSetting("openwa_api_key", result.apiKey);
+
+    const { ensureSession } = await import("./openwa");
+    const sessionName = `pf-${licenseId.slice(0, 8)}`;
+    const session = await ensureSession(sessionName, license.openwaSessionId || "");
+
+    const updated = await prisma.waInstance.update({
+      where: { licenseId },
+      data: {
+        provider: "webdock",
+        providerId: slug,
+        status: "running",
+        ip,
+        openwaBaseUrl: baseUrl,
+        lastError: "",
+        provisionedAt: new Date(),
+        poweredOffAt: null,
+      },
+    });
+
+    await prisma.license.update({
+      where: { id: licenseId },
+      data: {
+        openwaSessionId: session.id,
+        serverStatus: "running",
+        serverIp: ip,
+        notes: `${note} → webdock ${slug} OpenWA ${session.id.slice(0, 8)} (user-script)`.slice(
+          0,
+          500
+        ),
+      },
+    });
+
+    return updated;
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : "Webdock provision failed";
+    await markInstanceError(licenseId, msg);
+    throw e;
+  }
+}
+
 /**
  * Advance mock boxes that have been provisioning long enough.
+ * Also retries shared / webdock mid-flight binds.
  * Safe to call on every status poll — no-ops (and errors the box) if not paid.
  */
 export async function tickMockProvision(licenseId: string) {
@@ -205,13 +431,21 @@ export async function tickMockProvision(licenseId: string) {
   }
 
   if (inst.provider === "shared" && inst.status === "provisioning") {
-    // Retry shared bind if a previous run left us mid-flight.
     try {
       return await completeSharedProvision(licenseId, "shared provision retry");
     } catch {
       return prisma.waInstance.findUnique({ where: { licenseId } });
     }
   }
+
+  if (inst.provider === "webdock" && inst.status === "provisioning") {
+    try {
+      return await advanceWebdockProvision(licenseId, "webdock provision retry");
+    } catch {
+      return prisma.waInstance.findUnique({ where: { licenseId } });
+    }
+  }
+
   if (inst.provider !== "mock") return inst;
   if (inst.status !== "provisioning") return inst;
 
@@ -246,7 +480,27 @@ export async function powerOffInstance(licenseId: string) {
   const inst = await prisma.waInstance.findUnique({ where: { licenseId } });
   if (!inst) throw new Error("No instance for this license");
 
-  // Shared VPS: keep OpenWA host running; only stop the license binding / mirror.
+  if (inst.provider === "webdock" && inst.providerId) {
+    try {
+      const { stopServer } = await import("./webdock");
+      await stopServer(inst.providerId);
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : "Webdock stop failed";
+      // Still mark local stopped so grace/unpaid path progresses; keep error note.
+      const updated = await prisma.waInstance.update({
+        where: { id: inst.id },
+        data: {
+          status: "stopped",
+          lastError: msg.slice(0, 500),
+          poweredOffAt: new Date(),
+        },
+      });
+      await syncLicenseMirror(licenseId, "stopped", updated.ip);
+      return updated;
+    }
+  }
+
+  // Shared / mock: keep host running; only stop the license binding / mirror.
   const updated = await prisma.waInstance.update({
     where: { id: inst.id },
     data: {
@@ -282,6 +536,15 @@ export async function forceDestroyInstance(licenseId: string) {
   if (!inst) {
     await syncLicenseMirror(licenseId, "none", "");
     return null;
+  }
+  // Webdock DELETE needs elevated account privileges — stop only; drop local row.
+  if (inst.provider === "webdock" && inst.providerId) {
+    try {
+      const { stopServer } = await import("./webdock");
+      await stopServer(inst.providerId);
+    } catch {
+      /* best effort */
+    }
   }
   await prisma.waInstance.delete({ where: { id: inst.id } });
   await syncLicenseMirror(licenseId, "none", "");
