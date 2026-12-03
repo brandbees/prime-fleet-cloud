@@ -157,7 +157,8 @@ async function verifyEnvatoLive(purchaseCode: string): Promise<PurchaseVerifyRes
 }
 
 /** Placeholder until EDD_STORE_URL + EDD_ITEM_ID are wired. */
-async function verifyEdd(_purchaseCode: string): Promise<PurchaseVerifyResult> {
+async function verifyEdd(purchaseCode: string): Promise<PurchaseVerifyResult> {
+  void purchaseCode;
   if (!eddProviderConfigured()) {
     return { ok: false, error: "Purchase code verification is not configured." };
   }
@@ -169,7 +170,8 @@ async function verifyEdd(_purchaseCode: string): Promise<PurchaseVerifyResult> {
 }
 
 /** Placeholder until Freemius product + token are wired. */
-async function verifyFreemius(_purchaseCode: string): Promise<PurchaseVerifyResult> {
+async function verifyFreemius(purchaseCode: string): Promise<PurchaseVerifyResult> {
+  void purchaseCode;
   if (!freemiusProviderConfigured()) {
     return { ok: false, error: "Purchase code verification is not configured." };
   }
