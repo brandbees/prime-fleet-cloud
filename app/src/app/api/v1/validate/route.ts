@@ -11,6 +11,7 @@ import {
 } from "@/lib/license-status";
 import {
   assertSiteBound,
+  assertSiteSecret,
   clientIp,
   normalizeSiteUrl,
   rateLimited,
@@ -23,7 +24,11 @@ export async function POST(req: Request) {
   const limited = await rateLimited(`validate:ip:${ip}`, 60, 60_000);
   if (limited) return limited;
 
-  const body = (await req.json().catch(() => ({}))) as { license_key?: string; site_url?: string };
+  const body = (await req.json().catch(() => ({}))) as {
+    license_key?: string;
+    site_url?: string;
+    site_secret?: string;
+  };
   const key = String(body.license_key || req.headers.get("x-prime-fleet-license") || "").trim();
   if (!key) return NextResponse.json({ valid: false, error: "Missing license_key" }, { status: 400 });
 
@@ -40,6 +45,14 @@ export async function POST(req: Request) {
   if (!siteCheck.ok) {
     return NextResponse.json(
       { valid: false, error: siteCheck.error, reason: "site_mismatch" },
+      { status: 403 }
+    );
+  }
+
+  const secretCheck = assertSiteSecret(license, String(body.site_secret || ""));
+  if (!secretCheck.ok) {
+    return NextResponse.json(
+      { valid: false, error: secretCheck.error, reason: "site_secret_mismatch" },
       { status: 403 }
     );
   }
@@ -62,10 +75,15 @@ export async function POST(req: Request) {
   const ent = normalizeWaEntitlement(license);
   const exp = waExpiry(license);
 
-  if (siteUrl && !license.siteUrl) {
+  const patch: { siteUrl?: string; siteSecret?: string } = {};
+  if (siteUrl && !license.siteUrl) patch.siteUrl = siteUrl;
+  if (secretCheck.ok && "shouldBind" in secretCheck && secretCheck.shouldBind) {
+    patch.siteSecret = secretCheck.shouldBind;
+  }
+  if (Object.keys(patch).length) {
     await prisma.license.update({
       where: { id: license.id },
-      data: { siteUrl },
+      data: patch,
     });
   }
 

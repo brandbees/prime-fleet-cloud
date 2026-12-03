@@ -36,7 +36,7 @@ function ActivateForm() {
     setError("");
     setDoneKey("");
     try {
-      const res = await fetch("/api/v1/marketplace/envato", {
+      const res = await fetch("/api/v1/marketplace/purchase", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -97,7 +97,7 @@ function ActivateForm() {
           Activate your license
         </h1>
         <p className="muted" style={{ margin: "0 0 20px", lineHeight: 1.45 }}>
-          Enter your Envato purchase code. We’ll issue a license key and send you back to WordPress when
+          Enter your purchase code. We will issue a license key and return you to WordPress when
           possible.
         </p>
 
@@ -108,7 +108,7 @@ function ActivateForm() {
               id="purchase_code"
               value={code}
               onChange={(e) => setCode(e.target.value)}
-              placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"
+              placeholder="Your purchase code"
               required
               autoComplete="off"
               spellCheck={false}
@@ -144,7 +144,7 @@ function ActivateForm() {
         </form>
 
         <p className="muted" style={{ margin: "18px 0 0", fontSize: 12, lineHeight: 1.4 }}>
-          Local test without Envato API: use a code like <code>MOCK-DEMO-001</code>.
+          Prefer a license key? Paste it in WordPress under Prime Fleet → Settings → License.
         </p>
       </div>
     </main>

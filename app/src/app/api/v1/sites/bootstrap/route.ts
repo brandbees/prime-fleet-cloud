@@ -20,7 +20,7 @@ export async function POST(req: Request) {
     return NextResponse.json(
       {
         error:
-          "Self-serve license signup is disabled. Activate with your Envato purchase code or ask support for a key.",
+          "Self-serve license signup is disabled. Activate with a purchase code or license key, or ask support for a key.",
       },
       { status: 403 }
     );

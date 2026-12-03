@@ -21,7 +21,7 @@ export function getAuthSecretBytes() {
   return new TextEncoder().encode(raw);
 }
 
-/** Mock Envato / mock checkout — never on by NODE_ENV alone in production. */
+/** Dev checkout — never on by NODE_ENV alone in production. */
 export function mockCheckoutAllowed() {
   if (env("ALLOW_MOCK_CHECKOUT", "") === "1") {
     return !isProduction() || env("FORCE_MOCK_IN_PROD", "") === "1";
@@ -29,8 +29,9 @@ export function mockCheckoutAllowed() {
   return !isProduction();
 }
 
+/** @deprecated Prefer purchase-verify.devPurchaseCodesAllowed */
 export function mockEnvatoAllowed() {
-  if (env("ALLOW_MOCK_ENVATO", "") === "1") {
+  if (env("ALLOW_DEV_PURCHASE_CODES", "") === "1" || env("ALLOW_MOCK_ENVATO", "") === "1") {
     return !isProduction() || env("FORCE_MOCK_IN_PROD", "") === "1";
   }
   return !isProduction();
@@ -44,14 +45,50 @@ export function publicBootstrapAllowed() {
 }
 
 export function clientIp(req: Request): string {
-  const xf = req.headers.get("x-forwarded-for");
-  if (xf) {
-    const first = xf.split(",")[0]?.trim();
-    if (first) return first.slice(0, 128);
+  const trustProxy =
+    env("TRUST_PROXY", "") === "1" || env("TRUSTED_PROXY", "") === "1";
+  const trustCf = env("TRUST_CLOUDFLARE", "") === "1";
+
+  if (trustCf) {
+    const cf = req.headers.get("cf-connecting-ip")?.trim();
+    if (cf) return cf.slice(0, 128);
   }
-  const real = req.headers.get("x-real-ip")?.trim();
-  if (real) return real.slice(0, 128);
+
+  if (trustProxy) {
+    const xf = req.headers.get("x-forwarded-for");
+    if (xf) {
+      const first = xf.split(",")[0]?.trim();
+      if (first) return first.slice(0, 128);
+    }
+    const real = req.headers.get("x-real-ip")?.trim();
+    if (real) return real.slice(0, 128);
+  }
+
   return "unknown";
+}
+
+/**
+ * Per-install site secret binding (stolen license key alone is not enough).
+ * - If license has no siteSecret yet and client presents one → bind it (caller updates DB).
+ * - If license has siteSecret → client must present the same value.
+ */
+export function assertSiteSecret(
+  license: { siteSecret?: string | null },
+  presented: string
+): { ok: true; shouldBind?: string } | { ok: false; error: string } {
+  const expected = String(license.siteSecret || "").trim();
+  const got = String(presented || "").trim();
+  if (!expected) {
+    if (got.length >= 16) return { ok: true, shouldBind: got };
+    return { ok: true };
+  }
+  if (!got || got !== expected) {
+    return {
+      ok: false,
+      error: "Site binding mismatch. Re-activate this license on the site, or contact support.",
+    };
+  }
+  return { ok: true };
 }
 
 export function normalizeSiteHost(url: string): string {
@@ -186,13 +223,27 @@ export async function rateLimited(
   );
 }
 
-/** HMAC over validate JSON body (excluding sig fields) for WP tamper check. */
+/** Stable canonical JSON (sorted keys) so WP can verify with the same secret. */
+function canonicalValidateJson(body: Record<string, unknown>) {
+  const keys = Object.keys(body).sort();
+  const ordered: Record<string, unknown> = {};
+  for (const k of keys) {
+    ordered[k] = body[k];
+  }
+  return JSON.stringify(ordered);
+}
+
+/** HMAC over validate JSON body (excluding sig) for WP tamper check. */
 export function signValidatePayload(payload: Record<string, unknown>) {
   const ts = Math.floor(Date.now() / 1000);
   const body = { ...payload, ts };
-  const canonical = JSON.stringify(body);
-  const secret = env("AUTH_SECRET", "dev-secret-change-me-please-32");
-  const sig = createHmac("sha256", secret).update(canonical, "utf8").digest("hex");
+  const secret = env("AUTH_SECRET", "");
+  if (isProduction() && (!secret || secret.length < 32 || WEAK_AUTH_SECRETS.has(secret))) {
+    throw new Error("AUTH_SECRET must be a strong unique value (32+ chars) in production");
+  }
+  const signingSecret = secret || "dev-secret-change-me-please-32";
+  const canonical = canonicalValidateJson(body);
+  const sig = createHmac("sha256", signingSecret).update(canonical, "utf8").digest("hex");
   return { ...body, sig };
 }
 

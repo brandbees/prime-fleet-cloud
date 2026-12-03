@@ -33,6 +33,8 @@ model License {
   keyPrefix       String    @default("")
   label           String
   siteUrl         String    @default("")
+  /// Per-install binding secret (plaintext from WP on first activate). Required on later API calls when set.
+  siteSecret      String    @default("")
   /// Legacy WA-facing mirror: none | trial | paid (kept in sync with waEntitlement for old clients).
   plan            String    @default("paid")
   /// null = no expiry (paid). Trial sets +14 days. Legacy mirror of waExpiresAt.

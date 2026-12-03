@@ -5,6 +5,7 @@ import { canUsePremium } from "@/lib/license-status";
 import { findLicenseByKey } from "@/lib/licenses";
 import {
   assertSiteBound,
+  assertSiteSecret,
   clientIp,
   normalizeE164,
   normalizeSiteUrl,
@@ -20,6 +21,7 @@ export async function POST(req: Request) {
     to?: string;
     text?: string;
     site_url?: string;
+    site_secret?: string;
   };
   const headerKey = req.headers.get("x-prime-fleet-license") || "";
   const key = String(body.license_key || headerKey || "").trim();
@@ -72,6 +74,16 @@ export async function POST(req: Request) {
   const siteCheck = assertSiteBound(license, siteUrl);
   if (!siteCheck.ok) {
     return NextResponse.json({ error: siteCheck.error }, { status: 403 });
+  }
+  const secretCheck = assertSiteSecret(license, String(body.site_secret || ""));
+  if (!secretCheck.ok) {
+    return NextResponse.json({ error: secretCheck.error, reason: "site_secret_mismatch" }, { status: 403 });
+  }
+  if (secretCheck.ok && "shouldBind" in secretCheck && secretCheck.shouldBind) {
+    await prisma.license.update({
+      where: { id: license.id },
+      data: { siteSecret: secretCheck.shouldBind },
+    });
   }
 
   const gate = canUsePremium(license);

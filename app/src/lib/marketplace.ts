@@ -2,7 +2,7 @@ import { SignJWT, jwtVerify } from "jose";
 import { prisma } from "./prisma";
 import { newLicenseKeyFields } from "./licenses";
 import { waWriteFields } from "./license-status";
-import { verifyEnvatoPurchaseCode } from "./envato";
+import { verifyPurchaseCode } from "./purchase-verify";
 import { panelPublicUrl } from "./billing";
 import { getAuthSecretBytes, normalizeSiteUrl, sanitizeReturnUrl } from "./security";
 import { consumeJti, newJti } from "./tokens";
@@ -45,7 +45,7 @@ export async function verifyActivateToken(token: string) {
 }
 
 /**
- * Verify Envato (or mock) purchase code → find/create plugin license (WA none by default).
+ * Verify marketplace purchase code → find/create plugin license (WA none by default).
  */
 export async function issueLicenseFromPurchaseCode(opts: {
   purchaseCode: string;
@@ -54,7 +54,7 @@ export async function issueLicenseFromPurchaseCode(opts: {
 }) {
   const purchaseCode = String(opts.purchaseCode || "").trim();
   const siteUrl = normalizeSiteUrl(String(opts.siteUrl || "").trim());
-  const verified = await verifyEnvatoPurchaseCode(purchaseCode);
+  const verified = await verifyPurchaseCode(purchaseCode);
   if (!verified.ok) {
     return { ok: false as const, error: verified.error };
   }
@@ -79,7 +79,12 @@ export async function issueLicenseFromPurchaseCode(opts: {
     }
     const data: { siteUrl?: string; label?: string; notes?: string } = {};
     if (siteUrl && !existing.siteUrl) data.siteUrl = siteUrl;
-    if (opts.label && existing.label.startsWith("Envato")) data.label = String(opts.label).trim();
+    if (
+      opts.label &&
+      (existing.label.startsWith("Envato") || existing.label.startsWith("Marketplace"))
+    ) {
+      data.label = String(opts.label).trim();
+    }
     const row =
       Object.keys(data).length > 0
         ? await prisma.license.update({ where: { id: existing.id }, data })
@@ -90,13 +95,13 @@ export async function issueLicenseFromPurchaseCode(opts: {
       license: row,
       activate_token: token,
       reused: true,
-      mock: verified.mock,
+      provider: verified.provider,
+      issuedViaDev: verified.issuedViaDev,
     };
   }
 
-  const label =
-    String(opts.label || "").trim() ||
-    (verified.buyer ? `Envato · ${verified.buyer}` : verified.itemName || "Envato purchase");
+  const label = String(opts.label || "").trim() || verified.licenseLabel || "Marketplace purchase";
+  const source = verified.issuedViaDev ? "purchase-dev" : `purchase-${verified.provider}`;
 
   const { plaintext, ...keyFields } = newLicenseKeyFields();
   try {
@@ -107,12 +112,12 @@ export async function issueLicenseFromPurchaseCode(opts: {
         siteUrl,
         active: true,
         purchaseCode,
-        purchaseSource: verified.mock ? "envato-mock" : "envato",
+        purchaseSource: source,
         serverStatus: "none",
         serverIp: "",
-        notes: verified.mock
-          ? "Issued via mock Envato (local)"
-          : `Envato sale ${verified.soldAt || ""}`.trim(),
+        notes: verified.issuedViaDev
+          ? "Issued via purchase-code issuer"
+          : `Sale ${verified.provider} ${verified.soldAt || ""}`.trim(),
         ...waWriteFields("none", null),
       },
     });
@@ -123,7 +128,8 @@ export async function issueLicenseFromPurchaseCode(opts: {
       license: row,
       activate_token: token,
       reused: false,
-      mock: verified.mock,
+      provider: verified.provider,
+      issuedViaDev: verified.issuedViaDev,
     };
   } catch (e) {
     /* Race on purchaseCode — re-read */
@@ -135,7 +141,8 @@ export async function issueLicenseFromPurchaseCode(opts: {
         license: raced,
         activate_token: token,
         reused: true,
-        mock: verified.mock,
+        provider: verified.provider,
+        issuedViaDev: verified.issuedViaDev,
       };
     }
     throw e;
