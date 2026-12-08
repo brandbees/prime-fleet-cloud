@@ -33,7 +33,7 @@ function statusMeta(status: string): { label: string; className: string; hint: s
     return {
       label: "Provisioning…",
       className: "badge warn",
-      hint: "Creating the Hosted WhatsApp box. Usually a few seconds in demo.",
+      hint: "Creating the Hosted WhatsApp box.",
     };
   }
   if (s === "running") {
@@ -164,11 +164,8 @@ export default function InstancesPage() {
         <div className="page-head__copy">
           <h1>Instances</h1>
           <p className="muted">
-            Hosted WhatsApp lifecycle per license:{" "}
-            <strong>Provisioning… → Ready → Powered off</strong> (or Error). Monthly/Yearly pay starts
-            provision on the current <strong>shared / demo</strong> path.{" "}
-            <strong>Dedicated VPS after pay</strong> (new IP per customer) lands when Webdock is unheld —
-            same screen, different provider. Unpaid: 3-day grace → power-off (not destroy).
+            Hosted WhatsApp per license: <strong>Provisioning… → Ready → Powered off</strong> (or Error).
+            Unpaid entitlements get a short grace period, then power-off (not destroy).
           </p>
         </div>
         <div className="page-head__actions">{busyId || loading ? <Loader /> : null}</div>
@@ -260,7 +257,7 @@ export default function InstancesPage() {
                         </div>
                       </td>
                       <td>
-                        <code>{r.provider === "mock" ? "demo" : r.provider}</code>
+                        <code>{r.provider === "mock" ? "local" : r.provider}</code>
                         {r.providerId ? <div className="muted">{r.providerId}</div> : null}
                       </td>
                       <td>
@@ -311,7 +308,7 @@ export default function InstancesPage() {
                           <button
                             type="button"
                             className="btn btn-danger"
-                            title="Remove instance record (demo: no cloud destroy bill)"
+                            title="Remove this instance record"
                             disabled={busy}
                             onClick={() => {
                               if (
@@ -333,8 +330,8 @@ export default function InstancesPage() {
                 {!rows.length ? (
                   <tr>
                     <td colSpan={6} className="muted">
-                      No instances yet. Grant WA paid on Licenses or complete Monthly/Yearly checkout —
-                      provision starts (shared/demo until dedicated Webdock). Status moves Provisioning… → Ready.
+                      No instances yet. Grant Hosted WhatsApp on Licenses (or complete checkout) to start
+                      provision. Status moves Provisioning… → Ready.
                     </td>
                   </tr>
                 ) : null}

@@ -127,8 +127,8 @@ export default function WhatsAppPage() {
         <div className="page-head__copy">
           <h1>WhatsApp / OpenWA</h1>
           <p className="muted">
-            Shared / demo OpenWA gateway for paid Hosted WA (until dedicated Webdock VPS). WordPress sites
-            connect through the panel — no <span className="mono">.env</span> edit for day-to-day use.
+            OpenWA gateway for Hosted WhatsApp. WordPress sites connect through the panel — no{" "}
+            <span className="mono">.env</span> edit for day-to-day use.
           </p>
         </div>
         <div className="page-head__actions">
@@ -145,8 +145,7 @@ export default function WhatsAppPage() {
       <div className="card stack">
         <h2 style={{ margin: 0 }}>Gateway (panel-managed)</h2>
         <p className="muted" style={{ margin: 0 }}>
-          Interim shared gateway (e.g. DPS) + API key. After Webdock: each paid license gets its own host
-          under <strong>Instances</strong>.
+          Shared OpenWA base URL + API key. Per-license hosts appear under <strong>Instances</strong>.
         </p>
         {loading && !settings ? <PanelLoader label="Loading settings…" /> : null}
         {settings ? (
@@ -157,7 +156,7 @@ export default function WhatsAppPage() {
                 id="base_url"
                 name="base_url"
                 defaultValue={settings.base_url}
-                placeholder="http://193.182.128.85:2785"
+                placeholder="http://127.0.0.1:2785"
                 required
                 autoComplete="off"
               />

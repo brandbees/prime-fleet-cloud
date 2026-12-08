@@ -64,16 +64,41 @@ function humanNotes(notes: string) {
   return n;
 }
 
+async function copyText(value: string) {
+  if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(value);
+      return true;
+    } catch {
+      /* HTTP / permission — fall through */
+    }
+  }
+  try {
+    const el = document.createElement("textarea");
+    el.value = value;
+    el.setAttribute("readonly", "");
+    el.style.position = "fixed";
+    el.style.left = "-9999px";
+    document.body.appendChild(el);
+    el.select();
+    const ok = document.execCommand("copy");
+    document.body.removeChild(el);
+    if (ok) return true;
+  } catch {
+    /* ignore */
+  }
+  window.prompt("Copy license key:", value);
+  return false;
+}
+
 function CopyKeyButton({ value }: { value: string }) {
   const [copied, setCopied] = useState(false);
 
   async function copy() {
-    try {
-      await navigator.clipboard.writeText(value);
+    const ok = await copyText(value);
+    if (ok) {
       setCopied(true);
       window.setTimeout(() => setCopied(false), 1600);
-    } catch {
-      /* ignore */
     }
   }
 
@@ -180,9 +205,8 @@ export default function LicensesPage() {
         <div className="page-head__copy">
           <h1>Licenses</h1>
           <p className="muted">
-            Plugin unlock ($49) is always on the key. Hosted WhatsApp is separate (Monthly / Yearly paid — no
-            trial). After pay, provision runs on shared/demo now; dedicated VPS per customer after Webdock.
-            Lifecycle: <strong>Instances</strong>.
+            Plugin unlock is on the key. Hosted WhatsApp is a separate paid entitlement. Manage servers under{" "}
+            <strong>Instances</strong>.
           </p>
         </div>
         <div className="page-head__actions">{busy || loading ? <Loader /> : null}</div>
@@ -193,7 +217,7 @@ export default function LicensesPage() {
         <form onSubmit={create} className="grid grid-2" style={{ marginTop: 12 }}>
           <div className="field">
             <label htmlFor="label">Label</label>
-            <input id="label" name="label" placeholder="SLE VIP / Client name" required />
+            <input id="label" name="label" placeholder="Client or site name" required />
           </div>
           <div className="field">
             <label htmlFor="siteUrl">Site URL</label>
@@ -213,8 +237,8 @@ export default function LicensesPage() {
                 background: "#fff",
               }}
             >
-              <option value="none">Plugin only (no WA)</option>
-              <option value="paid">WA paid (no expiry)</option>
+              <option value="none">Plugin only</option>
+              <option value="paid">Hosted WhatsApp (lifetime)</option>
             </select>
           </div>
           <div className="field">
@@ -257,13 +281,18 @@ export default function LicensesPage() {
                           {humanNotes(r.notes)}
                         </div>
                       ) : null}
-                      {r.waExpiresAt || r.expiresAt ? (
-                        <div className="muted">
-                          WA expires {new Date(String(r.waExpiresAt || r.expiresAt)).toLocaleDateString()}
-                        </div>
-                      ) : (
-                        <div className="muted">No WA expiry</div>
-                      )}
+                      {(() => {
+                        const ent = String(r.waEntitlement || r.plan || "none").toLowerCase();
+                        if (ent === "none") return null;
+                        if (r.waExpiresAt || r.expiresAt) {
+                          return (
+                            <div className="muted">
+                              Expires {new Date(String(r.waExpiresAt || r.expiresAt)).toLocaleDateString()}
+                            </div>
+                          );
+                        }
+                        return <div className="muted">Lifetime</div>;
+                      })()}
                     </td>
                     <td>
                       <div className="key-cell">
@@ -299,18 +328,14 @@ export default function LicensesPage() {
                           <button
                             type="button"
                             className="btn"
-                            title="Drop Hosted WA so WP Update plan → mock/Stripe checkout can run"
+                            title="Remove Hosted WhatsApp from this license"
                             onClick={() => {
-                              if (
-                                confirm(
-                                  "Clear Hosted WA entitlement? WP will show locked + Monthly/Yearly checkout (mock if Stripe off)."
-                                )
-                              ) {
+                              if (confirm("Remove Hosted WhatsApp entitlement from this license?")) {
                                 patch(r.id, { waPlan: "none" });
                               }
                             }}
                           >
-                            Clear WA (mock pay test)
+                            Clear WhatsApp
                           </button>
                         )}
                         {(r.serverStatus === "none" ||
