@@ -90,9 +90,11 @@ function titleFor(path: string) {
 export function Shell({
   children,
   email = "admin",
+  loginPath = "/pf-console",
 }: {
   children: React.ReactNode;
   email?: string;
+  loginPath?: string;
 }) {
   const pathname = usePathname();
   const router = useRouter();
@@ -107,7 +109,7 @@ export function Shell({
 
   async function logout() {
     await fetch("/api/auth/logout", { method: "POST" });
-    router.push("/login");
+    router.push(loginPath);
     router.refresh();
   }
 
